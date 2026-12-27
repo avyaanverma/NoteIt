@@ -1,18 +1,91 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { Stack } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StatusBar, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { NotesColors } from '@/constants/notes-theme';
+import { initializeApp } from '@/lib/startup';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+type StartupState =
+  | { status: 'loading' }
+  | { status: 'ready'; theme: string }
+  | { status: 'error'; message: string };
 
-SplashScreen.preventAutoHideAsync();
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'An unexpected startup error occurred.';
+}
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+function loadStartup(): StartupState {
+  try {
+    const settings = initializeApp();
+    return { status: 'ready', theme: settings.theme };
+  } catch (error) {
+    return { status: 'error', message: errorMessage(error) };
+  }
+}
+
+export default function RootLayout() {
+  const systemScheme = useColorScheme();
+  const [startup, setStartup] = useState<StartupState>({ status: 'loading' });
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retry = useCallback(() => {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    setStartup({ status: 'loading' });
+    retryTimer.current = setTimeout(() => setStartup(loadStartup()), 0);
+  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => setStartup(loadStartup()), 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const dark = startup.status === 'ready'
+    ? startup.theme === 'dark' || (startup.theme === 'system' && systemScheme === 'dark')
+    : systemScheme === 'dark';
+  const colors = NotesColors[dark ? 'dark' : 'light'];
+
+  if (startup.status === 'loading') {
+    return (
+      <SafeAreaProvider>
+        <View style={[styles.center, { backgroundColor: colors.background }]}>
+          <ActivityIndicator color={colors.accent} />
+          <Text style={{ color: colors.secondary, marginTop: 12 }}>Opening your notes…</Text>
+        </View>
+      </SafeAreaProvider>
+    );
+  }
+
+  if (startup.status === 'error') {
+    return (
+      <SafeAreaProvider>
+        <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
+        <View style={[styles.errorContainer, { backgroundColor: colors.background }]}>
+          <Text style={[styles.errorTitle, { color: colors.text }]}>Notes couldn’t be opened</Text>
+          <Text accessibilityRole="alert" style={[styles.errorMessage, { color: colors.secondary }]}>
+            {startup.message}
+          </Text>
+          <Text style={[styles.recovery, { color: colors.secondary }]}>
+            Your saved data has not been reset. You can retry after checking available device storage.
+          </Text>
+          <Pressable accessibilityRole="button" onPress={retry} style={[styles.retry, { backgroundColor: colors.accent }]}>
+            <Text style={{ color: colors.accentText, fontWeight: '700' }}>Retry</Text>
+          </Pressable>
+        </View>
+      </SafeAreaProvider>
+    );
+  }
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
+      <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right', contentStyle: { backgroundColor: colors.background } }} />
+    </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  errorContainer: { flex: 1, justifyContent: 'center', paddingHorizontal: 28 },
+  errorTitle: { fontSize: 24, fontWeight: '700', textAlign: 'center' },
+  errorMessage: { fontSize: 15, lineHeight: 22, textAlign: 'center', marginTop: 16 },
+  recovery: { fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 12 },
+  retry: { alignSelf: 'center', minWidth: 120, minHeight: 48, borderRadius: 12, marginTop: 24, alignItems: 'center', justifyContent: 'center' },
+});
