@@ -1,14 +1,86 @@
-import { forwardRef, useImperativeHandle, useRef } from 'react';
-import { View } from 'react-native';
+import { useCallback, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Alert } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
+import { editorDocument } from './editor-document';
 
-export type RichEditorHandle={execute:(command:string)=>void;focus:()=>void};
-type Props={initialHtml:string;color:string;fontSize:number;onChange:(html:string,plain:string)=>void};
+export type RichEditorHandle = { execute: (command: string) => void; snapshot: () => Promise<void> };
+type Props = {
+  initialHtml: string;
+  color: string;
+  fontSize: number;
+  onChange: (html: string, plain: string) => void;
+};
 
-export const RichEditor=forwardRef<RichEditorHandle,Props>(function RichEditor({initialHtml,color,fontSize,onChange},ref){
- const web=useRef<any>(null);
- useImperativeHandle(ref,()=>({execute:(command)=>{const parts=command.split('|');const js=parts.length>1?`document.execCommand('formatBlock',false,'${parts[1]}')`:`document.execCommand(${JSON.stringify(parts[0])},false,null)`;web.current?.injectJavaScript(`${js};document.getElementById('editor').dispatchEvent(new Event('input'));true;`)},focus:()=>web.current?.injectJavaScript("document.getElementById('editor').focus();true;")}));
- const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><style>html,body{margin:0;padding:0;background:transparent;color:${color};font-family:-apple-system,'Roboto','Segoe UI',sans-serif}#editor{min-height:70vh;padding:12px 16px 180px;font-size:${fontSize}px;line-height:1.45;outline:none}blockquote{border-left:3px solid #8E8E93;margin-left:0;padding-left:12px}pre{background:#1C1C1E;color:#fff;padding:12px;border-radius:8px;overflow:auto}a{color:#A66B00}</style></head><body><div id="editor" contenteditable="true">${initialHtml}</div><script>const e=document.getElementById('editor');function emit(){const selection=window.getSelection();const range=selection&&selection.rangeCount?selection.getRangeAt(0).cloneRange():null;window.ReactNativeWebView.postMessage(JSON.stringify({html:e.innerHTML,text:e.innerText||''}))}e.addEventListener('input',emit);e.addEventListener('keyup',emit);</script></body></html>`;
- const onMessage=(event:WebViewMessageEvent)=>{try{const m=JSON.parse(event.nativeEvent.data);onChange(m.html,m.text)}catch{}};
- return <View style={{flex:1}}><WebView ref={web} originWhitelist={['*']} source={{html}} onMessage={onMessage} keyboardDisplayRequiresUserAction={false} showsVerticalScrollIndicator nestedScrollEnabled style={{flex:1,backgroundColor:'transparent'}} /></View>
+export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEditor(
+  { initialHtml, color, fontSize, onChange },
+  ref,
+) {
+  const web = useRef<WebView<object>>(null);
+  const [source] = useState(() => editorDocument(initialHtml, color, fontSize));
+  const sequence = useRef(0);
+  const pending = useRef(new Map<number, () => void>());
+  const ready = useRef(false);
+  const inject = (script: string) => web.current?.injectJavaScript(script + ';true;');
+  const appearance = useCallback(() => {
+    web.current?.injectJavaScript(
+      `document.body.style.color=${JSON.stringify(color)};document.getElementById('editor').style.fontSize='${fontSize}px';true;`,
+    );
+  }, [color, fontSize]);
+  useEffect(() => {
+    if (ready.current) appearance();
+  }, [appearance]);
+  useImperativeHandle(ref, () => ({
+    execute(command) {
+      const [action, value] = command.split('|');
+      inject(`window.format(${JSON.stringify(action)},${JSON.stringify(value ?? null)})`);
+    },
+    snapshot() {
+      if (!ready.current) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        const request = ++sequence.current;
+        const timeout = setTimeout(() => {
+          pending.current.delete(request);
+          reject(new Error('The editor did not respond. Try again.'));
+        }, 2000);
+        pending.current.set(request, () => {
+          clearTimeout(timeout);
+          pending.current.delete(request);
+          resolve();
+        });
+        inject(`window.snapshot(${request})`);
+      });
+    },
+  }));
+  function onMessage(event: WebViewMessageEvent) {
+    try {
+      const message = JSON.parse(event.nativeEvent.data);
+      if (message?.request !== undefined && !pending.current.has(message.request)) return;
+      if (message?.unchanged !== true) {
+        if (typeof message?.html !== 'string' || typeof message.text !== 'string') return;
+        onChange(message.html, message.text);
+      }
+      pending.current.get(message.request)?.();
+    } catch {
+      Alert.alert('Editor error', 'The change could not be read. Try saving again.');
+    }
+  }
+  return (
+    <WebView<object>
+      ref={web}
+      source={source}
+      onMessage={onMessage}
+      onLoad={() => {
+        ready.current = true;
+        appearance();
+      }}
+      onError={() => Alert.alert('Editor unavailable', 'Reopen the note to try again.')}
+      onShouldStartLoadWithRequest={({ url }) => url === 'about:blank'}
+      originWhitelist={['*']}
+      setSupportMultipleWindows={false}
+      allowFileAccess={false}
+      mixedContentMode="never"
+      nestedScrollEnabled
+      style={{ flex: 1, backgroundColor: 'transparent' }}
+    />
+  );
 });
