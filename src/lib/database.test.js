@@ -72,6 +72,17 @@ describe('SQLite repository integration', () => {
     expect(database.allFolders().some((folder) => folder.id === 'inbox')).toBe(true);
   });
 
+  test('failed permanent draft deletion rolls back the soft delete', () => {
+    const database = loadDatabase();
+    database.initializeDatabase();
+    const note = database.createNote();
+    database.db.execSync(
+      "CREATE TRIGGER reject_delete BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT,'fault'); END",
+    );
+    expect(() => database.discardEmptyDraft(note.id)).toThrow('fault');
+    expect(database.getNote(note.id)).toEqual(note);
+  });
+
   test('persists notes, folder changes, tags, search, deletion, and restoration', () => {
     const database = loadDatabase();
     database.initializeDatabase();

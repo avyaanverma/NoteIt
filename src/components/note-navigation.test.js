@@ -11,6 +11,11 @@ let mockDuringRelease;
 let mockChange;
 let mockId;
 let mockState;
+let mockTitleChange;
+let mockDelete;
+let mockAttach;
+let mockMenu;
+const mockCopy = jest.fn();
 
 jest.mock('lucide-react-native', () => ({}));
 jest.mock('lucide-react-native/icons/chevron-left', () => () => null);
@@ -50,15 +55,30 @@ jest.mock('react-native', () => ({
     },
   },
   ActivityIndicator: 'div', View: 'div', Text: 'span',
-  Pressable: () => null, TextInput: () => null, ScrollView: () => null,
+  Pressable: ({onPress}) => {
+    if (onPress?.name === 'addDocument') mockAttach = onPress;
+    if (onPress?.name === 'menu') mockMenu = onPress;
+    return null;
+  },
+  TextInput: ({onChangeText}) => {
+    mockTitleChange = onChangeText;
+    return null;
+  },
+  ScrollView: ({children}) => children,
 }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }) => children }));
 jest.mock('expo-image-picker', () => ({}));
-jest.mock('expo-document-picker', () => ({}));
+jest.mock('expo-document-picker', () => ({
+  getDocumentAsync: async () => ({ canceled: false, assets: [{ name: 'file', uri: 'file' }] }),
+}));
 jest.mock('expo-file-system', () => ({}));
 jest.mock('expo-sharing', () => ({}));
-jest.mock('../lib/attachments', () => ({}));
-jest.mock('./dialog', () => ({ useDialog: () => ({}) }));
+jest.mock('../lib/attachments', () => ({ storeAttachment: (...args) => mockCopy(...args) }));
+jest.mock('./dialog', () => ({
+  useDialog: () => ({
+    open: ({choices}) => { mockDelete = choices.find(item => item.label === 'Delete').run; },
+  }),
+}));
 jest.mock('./rich-editor', () => ({
   RichEditor: require('react').forwardRef(({ onChange }, ref) => {
     mockChange = onChange;
@@ -70,7 +90,7 @@ jest.mock('../lib/database', () => ({
   getPreference: () => '17', attachmentsFor: () => [], noteTags: () => [],
   createNote: () => ({ id: 'created', title: '', content: '', plain_text: '', deleted_at: null }),
   getNote: () => ({ id: 'existing', title: '', content: '', plain_text: '', deleted_at: null }),
-  saveNote: jest.fn(), softDeleteNote: jest.fn(), permanentDeleteNote: jest.fn(),
+  saveNote: jest.fn(), softDeleteNote: jest.fn(), discardEmptyDraft: jest.fn(),
 }));
 global.IS_REACT_ACT_ENVIRONMENT = true;
 let root;
@@ -95,6 +115,51 @@ test('a second back during release must not pop the parent', async () => {
   mount();
   mockDuringRelease = true;
   await act(async () => mockBack());
+  expect(mockPop).toHaveBeenCalledTimes(1);
+});
+
+test('editing the title saves before a single back', async () => {
+  mount();
+  act(() => mockTitleChange('Updated'));
+  await act(async () => mockBack());
+  expect(db.saveNote).toHaveBeenCalledWith('existing', 'Updated', '', '');
+  expect(mockPop).toHaveBeenCalledTimes(1);
+});
+
+test('background then active then back', async () => {
+  mount();
+  await act(async () => mockState('background'));
+  mockState('active');
+  mockChange('draft', 'draft');
+  await act(async () => mockBack());
+  expect(db.saveNote).toHaveBeenCalledWith('existing', '', 'draft', 'draft');
+  expect(mockPop).toHaveBeenCalledTimes(1);
+});
+
+test('snapshot rejection then retry back, assert one pop', async () => {
+  mount();
+  mockSnapshot.mockRejectedValueOnce(new Error('timeout'));
+  mockMenu();
+  await act(async () => mockDelete());
+  expect(mockPop).not.toHaveBeenCalled();
+  await act(async () => mockBack());
+  expect(db.softDeleteNote).not.toHaveBeenCalled();
+  expect(mockPop).toHaveBeenCalledTimes(1);
+});
+
+test('blocked deletion during copying cannot delete on the next back', async () => {
+  mount();
+  let finish;
+  mockCopy.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => { mockAttach(); });
+  expect(mockCopy).toHaveBeenCalledTimes(1);
+  mockMenu();
+  act(() => mockDelete());
+  expect(mockSnapshot).not.toHaveBeenCalled();
+  expect(mockPop).not.toHaveBeenCalled();
+  await act(async () => finish());
+  await act(async () => mockBack());
+  expect(db.softDeleteNote).not.toHaveBeenCalled();
   expect(mockPop).toHaveBeenCalledTimes(1);
 });
 
@@ -160,6 +225,6 @@ test('single back from a blank new note cleans up once', async () => {
   mockId = 'new';
   mount();
   await act(async () => mockBack());
-  expect(db.permanentDeleteNote).toHaveBeenCalledWith('created');
+  expect(db.discardEmptyDraft).toHaveBeenCalledWith('created');
   expect(mockPop).toHaveBeenCalledTimes(1);
 });

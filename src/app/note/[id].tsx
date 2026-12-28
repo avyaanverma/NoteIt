@@ -46,7 +46,7 @@ import {
   Note,
   duplicateNote,
   getPreference,
-  permanentDeleteNote,
+  discardEmptyDraft,
   noteTags,
   allTags,
   setNoteTags,
@@ -118,17 +118,17 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
   const deleting = useRef(false);
   const onTitleChange = (value: string) => {
     draft.update({ title: value });
+    setTitle(value);
+  };
   useFocusEffect(useCallback(() => {
     if (__DEV__) console.debug('[NoteIt] note focused');
     return () => {
       if (__DEV__) console.debug('[NoteIt] note blurred');
     };
   }, []));
-    setTitle(value);
+  useEffect(() => {
     mounted.current = true;
     if (__DEV__) console.debug('[NoteIt] session mounted');
-  };
-  useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
         draft.flush();
@@ -137,11 +137,11 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
           .then(() => draft.flush())
           .catch((error) => console.warn('Snapshot failed', error));
       }
-      mounted.current = false;
     });
-      if (__DEV__) console.debug('[NoteIt] session unmounted');
     return () => {
+      mounted.current = false;
       sub.remove();
+      if (__DEV__) console.debug('[NoteIt] session unmounted');
       draft.dispose();
     };
   }, [draft]);
@@ -153,22 +153,24 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
     const saved = draft.flush();
     if (__DEV__) console.debug('[NoteIt] snapshot complete, flush', saved);
     return saved;
-    if (__DEV__) console.debug('[NoteIt] prevented, busy', busy.current);
   }
   usePreventRemove(!leaving, ({ repeat }) => {
+    if (__DEV__) console.debug('[NoteIt] prevented, busy', busy.current);
     if (busy.current) return;
+    const shouldDelete = deleting.current;
+    deleting.current = false;
     if (attaching.current) {
       Alert.alert('Saving attachment', 'Wait for the file to finish copying.');
       return;
     }
-    let continued = false;
     busy.current = true;
     Keyboard.dismiss();
+    let continued = false;
     sync()
       .then((saved) => {
         if (!saved) return;
         const current = draft.current();
-        if (deleting.current) softDeleteNote(note.id);
+        if (shouldDelete) softDeleteNote(note.id);
         else if (
           fresh &&
           !current.title.trim() &&
@@ -177,8 +179,7 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
           !attachmentsFor(note.id).length &&
           !noteTags(note.id).length
         ) {
-          softDeleteNote(note.id);
-          permanentDeleteNote(note.id);
+          discardEmptyDraft(note.id);
         }
         // SDK 58 releases prevention and dispatches the blocked action inside repeat().
         // Keep both operations together, without an intervening effect.
@@ -193,7 +194,6 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
           busy.current = false;
           setLeaving(false);
         }
-        deleting.current = false;
       });
   });
   const persistAttachment = async (asset: {
@@ -202,7 +202,7 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
     mimeType?: string | null;
     size?: number | null;
   }) => {
-    if (attaching.current) return;
+    if (attaching.current || busy.current) return;
     attaching.current = true;
     try {
       await storeAttachment(note.id, asset);
@@ -335,6 +335,7 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
         {
           label: 'Delete',
           run: () => {
+            if (busy.current || deleting.current) return;
             deleting.current = true;
             router.back();
           },

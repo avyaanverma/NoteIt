@@ -380,6 +380,14 @@ export function permanentDeleteNote(noteId: string) {
   db.runSync('DELETE FROM notes WHERE id=? AND deleted_at IS NOT NULL', noteId);
 }
 
+export function discardEmptyDraft(noteId: string) {
+  assertInitialized();
+  db.withTransactionSync(() => {
+    softDeleteNote(noteId);
+    permanentDeleteNote(noteId);
+  });
+}
+
 export function clearDeleted(restore: boolean) {
   assertInitialized();
   if (restore)

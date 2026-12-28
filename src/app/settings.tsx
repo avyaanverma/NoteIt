@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, usePreventRemove } from 'expo-router';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
@@ -34,13 +34,19 @@ export default function SettingsScreen() {
     if (key === 'sort') setSort(value);
   };
   const [importing, setImporting] = useState(false);
+  const importPending = useRef(false);
+  usePreventRemove(importing, () => Alert.alert('Import in progress', 'Wait for the import to finish.'));
   const importFile = async () => {
+    if (importPending.current) return;
+    importPending.current = true;
+    const release = () => {
+      importPending.current = false;
+    };
     try {
       const result = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
-      if (result.canceled) return;
+      if (result.canceled) return release();
       const file = new File(result.assets[0].uri);
       const restore = async (merge: boolean) => {
-        if (importing) return;
         setImporting(true);
         try {
           await restoreFile(file, merge);
@@ -50,11 +56,12 @@ export default function SettingsScreen() {
         } catch (error) {
           Alert.alert('Import failed', String(error));
         } finally {
+          release();
           setImporting(false);
         }
       };
       Alert.alert('Import backup', 'Merge or replace existing data?', [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cancel', style: 'cancel', onPress: release },
         { text: 'Merge', onPress: () => restore(true) },
         {
           text: 'Replace',
@@ -64,13 +71,14 @@ export default function SettingsScreen() {
               'Replace all notes?',
               'Existing notes, folders, tags and attachments will be removed.',
               [
-                { text: 'Cancel' },
+                { text: 'Cancel', onPress: release },
                 { text: 'Replace all', style: 'destructive', onPress: () => restore(false) },
               ],
             ),
         },
       ]);
     } catch (error) {
+      release();
       Alert.alert('Import failed', String(error));
     }
   };
@@ -147,7 +155,13 @@ export default function SettingsScreen() {
           {row('Export all notes', 'Backup', () =>
             exportBackup().catch((e) => Alert.alert('Export failed', String(e))),
           )}
-          {row('Import backup', importing ? 'Restoring…' : 'Restore', importFile)}
+          <Pressable onPress={importFile} style={[s.row, { borderBottomColor: c.separator }]}>
+            <Text style={[s.label, { color: c.text }]}>Import backup</Text>
+            <Text style={{ color: c.secondary, marginRight: 6 }}>
+              {importing ? 'Restoring…' : 'Restore'}
+            </Text>
+            <ChevronRight size={17} color={c.secondary} />
+          </Pressable>
         </View>
         <View style={[s.section, { backgroundColor: c.surface }]}>
           <Text style={[s.sectionLabel, { color: c.secondary }]}>ABOUT</Text>

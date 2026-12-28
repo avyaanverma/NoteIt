@@ -175,17 +175,29 @@ export function validateBackup(text: string): BackupData {
   return data;
 }
 
+let restoring = false;
+
+function libraryVersion() {
+  // SQLite tracks this connection's writes separately from other connections' commits.
+  const { changes } = db.getFirstSync<{ changes: number }>('SELECT total_changes() AS changes')!;
+  const { data_version } = db.getFirstSync<{ data_version: number }>('PRAGMA data_version')!;
+  return changes + ':' + data_version;
+}
+
 export function importBackup(text: string, merge = true) {
+  if (restoring) throw new Error('An import is already in progress.');
   const data = validateBackup(text);
   if (data.manifest.version !== 1 || data.notes.some((note) => note.attachments.length))
     throw new Error('Select the complete archive.');
   restore(data, merge, 'legacy:' + text);
 }
 
-function restore(data: BackupData, merge: boolean, signature: string) {
+function restore(data: BackupData, merge: boolean, signature: string, expectedVersion?: string) {
   db.withTransactionSync(() => {
     if (merge && db.getFirstSync('SELECT signature FROM imports WHERE signature=?', signature)) return;
     if (!merge) {
+      if (expectedVersion !== undefined && libraryVersion() !== expectedVersion)
+        throw new Error('The library changed during import. Review your notes before replacing them.');
       db.execSync('DELETE FROM imports');
       if (data.preferences) {
         for (const key of ['theme', 'sort'] as const)
@@ -387,6 +399,16 @@ export async function exportBackup() {
 }
 
 export async function restoreFile(file: File, merge: boolean) {
+  if (restoring) throw new Error('An import is already in progress.');
+  restoring = true;
+  try {
+    await restoreArchive(file, merge, merge ? undefined : libraryVersion());
+  } finally {
+    restoring = false;
+  }
+}
+
+async function restoreArchive(file: File, merge: boolean, expectedVersion?: string) {
   if (!file.size || file.size > limit) throw new Error('Invalid archive size.');
   const input = file.open(FileMode.ReadOnly);
   const manifest = new File(Paths.cache, id('manifest'));
@@ -400,7 +422,7 @@ export async function restoreFile(file: File, merge: boolean) {
       const data = validateBackup(text);
       if (data.manifest.version !== 1 || data.notes.some((n) => n.attachments.length))
         throw new Error('Missing attachment contents.');
-      restore(data, merge, 'legacy:' + (await file.digest('MD5')));
+      restore(data, merge, 'legacy:' + (await file.digest('MD5')), expectedVersion);
       return;
     }
     if (!/^NOTEIT02[a-f0-9]{40}$/i.test(header)) throw new Error('Invalid header.');
@@ -423,7 +445,7 @@ export async function restoreFile(file: File, merge: boolean) {
         throw new Error('Damaged attachment.');
       entry.uri = target.uri;
     }
-    restore(data, merge, signature);
+    restore(data, merge, signature, expectedVersion);
     committed = true;
   } finally {
     input.close();

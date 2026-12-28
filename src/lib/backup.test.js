@@ -99,6 +99,23 @@ describe('portable backups', () => {
     files.get(file.uri)[0] = 0;
     await expect(backup.exportBackup()).rejects.toThrow(/damaged/);
   });
+  test('rejects a second import while the first is staging', async () => {
+    const first = backup.restoreFile(archive, true);
+    await expect(backup.restoreFile(archive, false)).rejects.toThrow(/already in progress/);
+    await first;
+    expect(db.allNotes()).toHaveLength(2);
+  });
+  test('replacement preserves edits and new notes made while reading the archive', async () => {
+    const restoring = backup.restoreFile(archive, false);
+    db.saveNote(original.id, 'Edited', '<p>new</p>', 'new');
+    const created = db.createNote();
+    await expect(restoring).rejects.toThrow(/library changed/i);
+    expect(db.getNote(original.id).title).toBe('Edited');
+    expect(db.getNote(created.id)).toBeTruthy();
+    expect(files.size).toBe(2);
+    await backup.restoreFile(archive, false);
+    expect(db.getNote(original.id).title).toBe('Example');
+  });
   test('restores actual bytes and relationships after source loss', async () => {
     const previous = db.attachmentsFor(original.id)[0];
     new File(previous.uri).delete();
