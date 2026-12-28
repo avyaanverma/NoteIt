@@ -42,9 +42,13 @@ export default function NotesScreen() {
   const [loading, setLoading] = useState(true);
   useFocusEffect(
     useCallback(() => {
+      if (__DEV__) console.debug('[NoteIt] notes focused');
       setSort(getPreference('sort', 'modified') as Sort);
       setFocused(true);
-      return () => setFocused(false);
+      return () => {
+        if (__DEV__) console.debug('[NoteIt] notes blurred');
+        setFocused(false);
+      };
     }, []),
   );
   useEffect(() => {

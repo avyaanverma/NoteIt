@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   AppState,
@@ -12,7 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import {
   ChevronLeft,
   Ellipsis,
@@ -113,11 +113,20 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
   const editor = useRef<RichEditorHandle>(null);
   const busy = useRef(false);
   const attaching = useRef(false);
-  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const mounted = useRef(false);
   const deleting = useRef(false);
   const onTitleChange = (value: string) => {
     draft.update({ title: value });
+  useFocusEffect(useCallback(() => {
+    if (__DEV__) console.debug('[NoteIt] note focused');
+    return () => {
+      if (__DEV__) console.debug('[NoteIt] note blurred');
+    };
+  }, []));
     setTitle(value);
+    mounted.current = true;
+    if (__DEV__) console.debug('[NoteIt] session mounted');
   };
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
@@ -128,15 +137,23 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
           .then(() => draft.flush())
           .catch((error) => console.warn('Snapshot failed', error));
       }
+      mounted.current = false;
     });
+      if (__DEV__) console.debug('[NoteIt] session unmounted');
     return () => {
       sub.remove();
       draft.dispose();
     };
   }, [draft]);
   async function sync() {
-    await editor.current?.snapshot();
-    return draft.flush();
+    if (__DEV__) console.debug('[NoteIt] snapshot requested');
+    if (!editor.current) throw new Error('Editor unavailable.');
+    await editor.current.snapshot();
+    if (!mounted.current) return false;
+    const saved = draft.flush();
+    if (__DEV__) console.debug('[NoteIt] snapshot complete, flush', saved);
+    return saved;
+    if (__DEV__) console.debug('[NoteIt] prevented, busy', busy.current);
   }
   usePreventRemove(!leaving, ({ repeat }) => {
     if (busy.current) return;
@@ -144,6 +161,7 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
       Alert.alert('Saving attachment', 'Wait for the file to finish copying.');
       return;
     }
+    let continued = false;
     busy.current = true;
     Keyboard.dismiss();
     sync()
@@ -162,17 +180,22 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
           softDeleteNote(note.id);
           permanentDeleteNote(note.id);
         }
-        setLeaving(() => repeat);
+        // SDK 58 releases prevention and dispatches the blocked action inside repeat().
+        // Keep both operations together, without an intervening effect.
+        setLeaving(true);
+        if (__DEV__) console.debug('[NoteIt] repeat');
+        repeat();
+        continued = true;
       })
       .catch((error) => Alert.alert('Cannot leave note', String(error)))
       .finally(() => {
-        busy.current = false;
+        if (!continued) {
+          busy.current = false;
+          setLeaving(false);
+        }
         deleting.current = false;
       });
   });
-  useEffect(() => {
-    leaving?.();
-  }, [leaving]);
   const persistAttachment = async (asset: {
     name: string;
     uri: string;
@@ -322,7 +345,11 @@ function Session({ note, fresh }: { note: Note; fresh: boolean }) {
   return (
     <SafeAreaView edges={['top', 'bottom']} style={[s.container, { backgroundColor: c.background }]}>
       <View style={s.header}>
-        <Pressable onPress={() => router.back()}>
+        <Pressable onPress={() => {
+          if (busy.current) return;
+          if (__DEV__) console.debug('[NoteIt] header back');
+          router.back();
+        }}>
           <ChevronLeft size={28} color={c.accent} />
         </Pressable>
         <Text style={[s.time, { color: c.secondary }]}>

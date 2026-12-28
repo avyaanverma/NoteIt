@@ -18,8 +18,15 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
   const web = useRef<WebView<object>>(null);
   const [source] = useState(() => editorDocument(initialHtml, color, fontSize));
   const sequence = useRef(0);
-  const pending = useRef(new Map<number, () => void>());
+  const pending = useRef(new Map<number, (error?: Error) => void>());
+  const latest = useRef(0);
   const ready = useRef(false);
+  const unavailable = useRef(false);
+  const cancelSnapshots = useCallback(() => {
+    ready.current = false;
+    for (const finish of pending.current.values()) finish(new Error('Editor unavailable.'));
+  }, []);
+  useEffect(() => cancelSnapshots, [cancelSnapshots]);
   const inject = (script: string) => web.current?.injectJavaScript(script + ';true;');
   const appearance = useCallback(() => {
     web.current?.injectJavaScript(
@@ -35,6 +42,7 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
       inject(`window.format(${JSON.stringify(action)},${JSON.stringify(value ?? null)})`);
     },
     snapshot() {
+      if (unavailable.current) return Promise.reject(new Error('Editor unavailable.'));
       if (!ready.current) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
         const request = ++sequence.current;
@@ -42,10 +50,11 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
           pending.current.delete(request);
           reject(new Error('The editor did not respond. Try again.'));
         }, 2000);
-        pending.current.set(request, () => {
+        pending.current.set(request, (error) => {
           clearTimeout(timeout);
           pending.current.delete(request);
-          resolve();
+          if (error) reject(error);
+          else resolve();
         });
         inject(`window.snapshot(${request})`);
       });
@@ -55,9 +64,12 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
     try {
       const message = JSON.parse(event.nativeEvent.data);
       if (message?.request !== undefined && !pending.current.has(message.request)) return;
-      if (message?.unchanged !== true) {
-        if (typeof message?.html !== 'string' || typeof message.text !== 'string') return;
+      if (!Number.isSafeInteger(message?.revision) || message.revision < 0) return;
+      if (message.revision === 0 && message.unchanged !== true) return;
+      if (message.revision > 0 && (typeof message.html !== 'string' || typeof message.text !== 'string')) return;
+      if (message.revision > latest.current) {
         onChange(message.html, message.text);
+        latest.current = message.revision;
       }
       pending.current.get(message.request)?.();
     } catch {
@@ -69,11 +81,23 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
       ref={web}
       source={source}
       onMessage={onMessage}
+      onLoadStart={() => {
+        if (__DEV__) console.debug('[NoteIt] WebView load start');
+        if (ready.current) unavailable.current = true;
+        latest.current = 0;
+        cancelSnapshots();
+      }}
       onLoad={() => {
+        if (__DEV__) console.debug('[NoteIt] WebView loaded');
+        unavailable.current = false;
         ready.current = true;
         appearance();
       }}
-      onError={() => Alert.alert('Editor unavailable', 'Reopen the note to try again.')}
+      onError={() => {
+        unavailable.current = true;
+        cancelSnapshots();
+        Alert.alert('Editor unavailable', 'Reopen the note to try again.');
+      }}
       onShouldStartLoadWithRequest={({ url }) => url === 'about:blank'}
       originWhitelist={['*']}
       setSupportMultipleWindows={false}

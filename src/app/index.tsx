@@ -18,7 +18,13 @@ export default function FoldersScreen() {
   });
   const [query, setQuery] = useState('');
   const refresh = useCallback(() => setCounts(folderCounts()), []);
-  useFocusEffect(refresh);
+  useFocusEffect(useCallback(() => {
+    if (__DEV__) console.debug('[NoteIt] folders focused');
+    refresh();
+    return () => {
+      if (__DEV__) console.debug('[NoteIt] folders blurred');
+    };
+  }, [refresh]));
   const folders = counts.folders.filter((f) => f.id !== 'inbox');
   const parentNames = new Map(folders.map((f) => [f.id, f.name]));
   const filtered = folders.filter((f) => f.name.toLowerCase().includes(query.toLowerCase()));

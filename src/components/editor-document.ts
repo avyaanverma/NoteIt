@@ -26,7 +26,15 @@ function clean(html) {
     }
     const href = element.getAttribute('href');
     const checked = element.hasAttribute('checked');
+    const weight = element.style.fontWeight;
+    const italic = element.style.fontStyle === 'italic';
+    const decoration = (element.style.textDecorationLine || element.style.textDecoration).split(' ');
     for (const attribute of Array.from(element.attributes)) element.removeAttribute(attribute.name);
+    // Rebuild only fixed formatting values. Never copy the original CSS.
+    if (['bold', '700', '800', '900'].includes(weight)) element.style.fontWeight = 'bold';
+    if (italic) element.style.fontStyle = 'italic';
+    const lines = ['underline', 'line-through'].filter(line => decoration.includes(line));
+    if (lines.length) element.style.textDecoration = lines.join(' ');
     if (tag === 'A' && /^https?:\\/\\//i.test(href)) element.setAttribute('href', href);
     if (tag === 'INPUT') {
       element.type = 'checkbox';
@@ -37,17 +45,21 @@ function clean(html) {
   return template.content;
 }
 editor.append(clean(${encoded}));
-let timer, firstInput, composing = false, selection, previous = editor.innerHTML;
+let timer, firstInput, composing = false, selection, previous = editor.innerHTML, revision = 0;
 function send(request) {
   clearTimeout(timer);
   firstInput = undefined;
   const html = editor.innerHTML;
   if (previous === html) {
-    if (request) window.ReactNativeWebView.postMessage(JSON.stringify({request, unchanged:true}));
-    return;
+    if (!request) return;
+    // Opening a note alone must not rewrite its stored HTML with the cleaned DOM.
+    if (!revision) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({request, unchanged:true, revision:0}));
+      return;
+    }
   }
   previous = html;
-  window.ReactNativeWebView.postMessage(JSON.stringify({html, text: editor.innerText ?? editor.textContent ?? "", request}));
+  window.ReactNativeWebView.postMessage(JSON.stringify({html, text: editor.innerText ?? editor.textContent ?? "", request, revision: ++revision}));
 }
 function changed() {
   clearTimeout(timer);
@@ -79,7 +91,7 @@ document.addEventListener('selectionchange', () => {
 });
 window.format = (command, value) => {
   const saved = selection;
-  editor.focus();
+  if (document.activeElement !== editor) editor.focus();
   if (saved && editor.contains(saved.commonAncestorContainer)) {
     const current = getSelection();
     current.removeAllRanges();
