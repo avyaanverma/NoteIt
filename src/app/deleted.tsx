@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { ChevronLeft } from 'lucide-react-native';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import { permanentDeleteNote, restoreNote, clearDeleted } from '@/lib/database';
 import { collectOrphans } from '@/lib/attachments';
 import { deletedPreviews, type Preview } from '@/lib/previews';

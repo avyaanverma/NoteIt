@@ -1,8 +1,9 @@
 import { Stack, ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -13,7 +14,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NotesColors } from '@/constants/notes-theme';
 import { Appearance } from '@/hooks/appearance';
 import { collectOrphans } from '@/lib/attachments';
-import { cleanupDeleted } from '@/lib/database';
+import { cleanupDeleted, prepareWebDatabase } from '@/lib/database';
 import { initializeApp } from '@/lib/startup';
 
 type StartupState =
@@ -23,28 +24,31 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'An unexpected startup error occurred.';
 }
 
-function loadStartup(): StartupState {
+async function loadStartup(): Promise<StartupState> {
   try {
+    if (Platform.OS === 'web') await prepareWebDatabase();
     const settings = initializeApp();
     return { status: 'ready', theme: settings.theme };
   } catch (error) {
-    return { status: 'error', message: errorMessage(error) };
+    const reason = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+    return { status: 'error', message: errorMessage(reason) };
   }
 }
 
 export default function RootLayout() {
   const systemScheme = useColorScheme();
   const [startup, setStartup] = useState<StartupState>({ status: 'loading' });
-  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const retry = useCallback(() => {
-    if (retryTimer.current) clearTimeout(retryTimer.current);
-    setStartup({ status: 'loading' });
-    retryTimer.current = setTimeout(() => setStartup(loadStartup()), 0);
-  }, []);
+  const retry = () => setStartup({ status: 'loading' });
   useEffect(() => {
-    const timer = setTimeout(() => setStartup(loadStartup()), 0);
-    return () => clearTimeout(timer);
-  }, []);
+    if (startup.status !== 'loading') return;
+    let cancelled = false;
+    void loadStartup().then((result) => {
+      if (!cancelled) setStartup(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [startup.status]);
 
   const ready = startup.status === 'ready';
   useEffect(() => {
@@ -52,7 +56,7 @@ export default function RootLayout() {
     const timer = setTimeout(() => {
       try {
         cleanupDeleted(initializeApp().retentionDays);
-        collectOrphans();
+        if (Platform.OS !== 'web') collectOrphans();
       } catch (error) {
         console.warn('Retention cleanup failed', error);
       }
@@ -86,7 +90,7 @@ export default function RootLayout() {
             {startup.message}
           </Text>
           <Text style={[styles.recovery, { color: colors.secondary }]}>
-            Your saved data has not been reset. You can retry after checking available device storage.
+            Your saved data has not been reset.
           </Text>
           <Pressable
             accessibilityRole="button"

@@ -13,22 +13,20 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams, usePreventRemove } from 'expo-router';
-import {
-  ChevronLeft,
-  Ellipsis,
-  Bold,
-  Italic,
-  Underline,
-  List,
-  ListOrdered,
-  Quote,
-  Code,
-  Undo2,
-  Redo2,
-  Image as ImageIcon,
-  Paperclip,
-  Share2,
-} from 'lucide-react-native';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import Ellipsis from 'lucide-react-native/icons/ellipsis';
+import Bold from 'lucide-react-native/icons/bold';
+import Italic from 'lucide-react-native/icons/italic';
+import Underline from 'lucide-react-native/icons/underline';
+import List from 'lucide-react-native/icons/list';
+import ListOrdered from 'lucide-react-native/icons/list-ordered';
+import Quote from 'lucide-react-native/icons/quote';
+import Code from 'lucide-react-native/icons/code';
+import Undo2 from 'lucide-react-native/icons/undo-2';
+import Redo2 from 'lucide-react-native/icons/redo-2';
+import ImageIcon from 'lucide-react-native/icons/image';
+import Paperclip from 'lucide-react-native/icons/paperclip';
+import Share2 from 'lucide-react-native/icons/share-2';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
