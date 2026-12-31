@@ -36,6 +36,21 @@ type Database = ReturnType<typeof SQLite.openDatabaseSync>;
 let openedDatabase: Database | null = null;
 let initialized = false;
 
+// The web worker must finish loading WASM before synchronous SQLite calls.
+let webOpening: Promise<Database> | undefined;
+export async function prepareWebDatabase() {
+  if (openedDatabase) return;
+  if (typeof SharedArrayBuffer === 'undefined') {
+    throw new Error('Open NoteIt on localhost or HTTPS with cross-origin isolation enabled.');
+  }
+  webOpening ??= SQLite.openDatabaseAsync('noteit.db');
+  try {
+    openedDatabase = await webOpening;
+  } finally {
+    webOpening = undefined;
+  }
+}
+
 function getDatabase(): Database {
   if (!openedDatabase) openedDatabase = SQLite.openDatabaseSync('noteit.db');
   return openedDatabase;
