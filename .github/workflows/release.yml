@@ -1,0 +1,152 @@
+name: Android Release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: android-release
+    steps:
+      - name: Checkout latest main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.23.2'
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Automatically increment version
+        run: |
+          echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+          npm version patch \
+            --no-git-tag-version \
+            --ignore-scripts
+
+          node <<'NODE'
+          const fs = require('fs');
+          const app = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+          const version = require('./package.json').version;
+          const code = app.expo.android.versionCode;
+
+          if (!Number.isSafeInteger(code) || code < 1 || code >= 2100000000) {
+            throw new Error('Invalid Android versionCode');
+          }
+
+          app.expo.version = version;
+          app.expo.android.versionCode = code + 1;
+
+          fs.writeFileSync(
+            'app.json',
+            JSON.stringify(app, null, 2) + '\n'
+          );
+          NODE
+
+          VERSION=$(node -p "require('./package.json').version")
+
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION"; then
+            echo "Version already exists."
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
+
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Create temporary version commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add app.json package.json package-lock.json
+          git commit -m "release: v$VERSION"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run quality checks
+        run: npm run check
+
+      - name: Verify clean working directory
+        run: test -z "$(git status --porcelain)"
+
+      - name: Setup Android NDK
+        run: |
+          sdkmanager "ndk;27.1.12297006" "build-tools;37.0.0"
+
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Build signed Android APK
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          npx --yes eas-cli@latest build \
+            --platform android \
+            --profile preview \
+            --local \
+            --non-interactive \
+            --freeze-credentials \
+            --output "$RUNNER_TEMP/NoteIt-v$VERSION.apk"
+
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" \
+            verify "$RUNNER_TEMP/NoteIt-v$VERSION.apk"
+
+      - name: Publish version commit and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REMOTE_MAIN=$(git ls-remote origin refs/heads/main | cut -f1)
+
+          if [ "$REMOTE_MAIN" != "$BASE_SHA" ]; then
+            echo "Main changed during build. Release stopped."
+            exit 1
+          fi
+
+          git tag "v$VERSION"
+
+          gh auth setup-git
+
+          git push --atomic origin \
+            HEAD:refs/heads/main \
+            "refs/tags/v$VERSION:refs/tags/v$VERSION"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+
+          sha256sum "NoteIt-v$VERSION.apk" > SHA256SUMS.txt
+
+          gh release create "v$VERSION" \
+            "NoteIt-v$VERSION.apk" \
+            SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --generate-notes
