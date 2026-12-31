@@ -96,7 +96,10 @@ jobs:
 
       - name: Setup Android NDK
         run: |
-          sdkmanager "ndk;27.1.12297006" "build-tools;37.0.0"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "ndk;27.1.12297006" "build-tools;37.0.0"
 
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
 
