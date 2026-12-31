@@ -116,7 +116,20 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" \
             verify "$RUNNER_TEMP/NoteIt-v$VERSION.apk"
+      - name: Generate checksum
+        run: |
+          cd "$RUNNER_TEMP"
+          sha256sum "NoteIt-v$VERSION.apk" > SHA256SUMS.txt
 
+      - name: Preserve verified APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: NoteIt-v${{ env.VERSION }}
+          path: |
+            ${{ runner.temp }}/NoteIt-v${{ env.VERSION }}.apk
+            ${{ runner.temp }}/SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
       - name: Publish version commit and tag
         env:
           GH_TOKEN: ${{ github.token }}
